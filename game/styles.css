@@ -1,0 +1,28 @@
+/* Ember Clash — page chrome around the canvas. The game itself draws everything. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #14100c; }
+body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Trebuchet MS", Verdana, sans-serif;
+  color: #f3e6c8;
+}
+#stage-wrap { width: 1280px; max-width: 100vw; }
+#game {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #1c130c;
+  border: 3px solid #6b4a1f;
+  border-radius: 6px;
+  image-rendering: auto;
+}
+#hint {
+  margin: 8px 4px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #c9a86a;
+  text-align: center;
+}
