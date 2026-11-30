@@ -1,8 +1,9 @@
-// serve.ts — a tiny local static server for play-testing Ember Clash.
+// Ember Clash — a tiny local static server for play-testing.
+//
 // Run `node serve.ts` from this directory, then open
-// http://localhost:8080 in a browser. It serves only the game/ folder
-// beside this file, with a small mime map, and answers 404 for anything
-// outside that folder. Node 22, standard library only.
+// http://localhost:8080 in a desktop browser. It serves only the game/
+// folder beside this file, so the game plays exactly as a static host
+// would serve it, with no network and no build step.
 import { createServer } from 'node:http';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -22,7 +23,8 @@ const MIME: Record<string, string> = {
 
 const server = createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
-  const file = pathname === '/' ? join(root, 'index.html') : join(root, pathname);
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const file = join(root, rel);
   if (!file.startsWith(root) || !existsSync(file)) {
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('not found');

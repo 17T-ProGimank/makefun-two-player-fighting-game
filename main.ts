@@ -1,10 +1,11 @@
-// main.ts — the hand-in program for the Ember Clash entry.
-// It copies game/ and screenshots/ from beside this file into an output
-// directory ($MAKEFUN_OUTPUT_DIR, or /output by default) and writes
-// dossier.json there with buildDossier from the kit's vendored
-// vendor/makefun-game.ts. When the copied tree cannot become a dossier
-// (for example no screenshots yet), it prints every refusal instead of
-// writing a dossier, and exits non-zero. Node 22, standard library only.
+// Ember Clash — the hand-in program.
+//
+// Run with Node 22: `MAKEFUN_OUTPUT_DIR=out node main.ts` (or with no
+// variable, it writes to /output, the grader's directory). It copies the
+// game/ and screenshots/ folders that sit beside this file into the output
+// directory, then writes /output/dossier.json with buildDossier from the
+// kit's vendored vendor/makefun-game.ts. Standard library only, no network,
+// no build step: the same bytes come out of every run.
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,123 +31,90 @@ const caps: DossierCaps = {
 };
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const JPEG_MAGIC = [0xff, 0xd8, 0xff];
-const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0, 127}$/;
+const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+
+function isPngOrJpeg(bytes: Uint8Array): boolean {
+  if (bytes.length >= 8 && PNG_MAGIC.every((b, i) => bytes[i] === b)) return true;
+  return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
 
 // Every refusal buildDossier would make of the copied tree, one line each.
-// Reads only directory listings (plus each screenshot's first 8 bytes), so
-// it stays cheap even on a large game tree. Mirrors buildDossier's checks:
-// the game/ tree (paths, entry kinds, file/byte totals, index.html) and the
-// screenshots/ directory (presence, count, names, sizes, PNG/JPEG magic).
-export function dossierRefusals(dir: string, caps: DossierCaps): string[] {
+// Reads only directory listings and each screenshot's first 8 bytes, so it
+// stays cheap to run after a failed hand-in and explains what went wrong.
+function dossierRefusals(dir: string, caps: DossierCaps): string[] {
   const refusals: string[] = [];
   const fmt = (n: number): string => n.toLocaleString('en-US');
-
   const gameDir = join(dir, 'game');
-  let gameStat;
-  try {
-    gameStat = lstatSync(gameDir);
-  } catch {
-    gameStat = null;
-  }
-  if (!gameStat || !gameStat.isDirectory()) {
+  const shotsDir = join(dir, 'screenshots');
+  const maxShots = Math.min(caps.screenshots?.max ?? DOSSIER_MAX_IMAGES, DOSSIER_MAX_IMAGES);
+  const maxShotBytes = Math.min(caps.screenshots?.max_bytes ?? DOSSIER_MAX_BYTES, DOSSIER_MAX_BYTES);
+
+  if (!existsSync(gameDir) || !lstatSync(gameDir).isDirectory()) {
     refusals.push('game/ is missing or is not a directory');
   } else {
-    let totalFiles = 0;
-    let totalBytes = 0;
-    const stack: string[] = [''];
+    let entries = 0;
+    let bytes = 0;
+    const stack: string[] = [gameDir];
     while (stack.length > 0) {
-      const rel = stack.pop()!;
-      const abs = rel === '' ? gameDir : join(gameDir, rel);
-      let entries;
-      try {
-        entries = readdirSync(abs, { withFileTypes: true });
-      } catch {
-        refusals.push(`game/${rel} cannot be read`);
-        continue;
-      }
-      for (const entry of entries) {
-        const childRel = rel === '' ? entry.name : `${rel}/${entry.name}`;
-        if (Buffer.byteLength(childRel, 'utf8') > GAME_PATH_MAX_BYTES) {
-          refusals.push(`game/${childRel}: path is over ${fmt(GAME_PATH_MAX_BYTES)} bytes`);
+      const current = stack.pop() as string;
+      for (const name of readdirSync(current)) {
+        const path = join(current, name);
+        const rel = path.slice(gameDir.length + 1);
+        if (Buffer.byteLength(rel, 'utf8') > GAME_PATH_MAX_BYTES) {
+          refusals.push(`game/${rel} path is over ${fmt(GAME_PATH_MAX_BYTES)} bytes`);
         }
-        let st;
-        try {
-          st = lstatSync(join(gameDir, childRel));
-        } catch {
-          refusals.push(`game/${childRel} cannot be read`);
-          continue;
-        }
-        if (st.isDirectory()) {
-          stack.push(childRel);
-        } else if (st.isFile()) {
-          totalFiles += 1;
-          totalBytes += st.size;
+        const stat = lstatSync(path);
+        entries += 1;
+        if (stat.isDirectory()) {
+          stack.push(path);
+        } else if (stat.isFile()) {
+          bytes += stat.size;
         } else {
-          refusals.push(`game/${childRel}: not a file or a directory`);
+          refusals.push(`game/${rel} is not a plain file or directory`);
         }
       }
     }
-    if (caps.game_max_files !== undefined && totalFiles > caps.game_max_files) {
-      refusals.push(`game/ holds ${fmt(totalFiles)} files, over the ${fmt(caps.game_max_files)} allowed`);
+    if (caps.game_max_files !== undefined && entries > caps.game_max_files) {
+      refusals.push(`game/ holds ${fmt(entries)} files and directories, over the ${fmt(caps.game_max_files)} allowed`);
     }
-    if (caps.game_max_bytes !== undefined && totalBytes > caps.game_max_bytes) {
-      refusals.push(`game/ holds ${fmt(totalBytes)} bytes, over the ${fmt(caps.game_max_bytes)} allowed`);
+    if (caps.game_max_bytes !== undefined && bytes > caps.game_max_bytes) {
+      refusals.push(`game/ holds ${fmt(bytes)} bytes, over the ${fmt(caps.game_max_bytes)} allowed`);
     }
     const indexPath = join(gameDir, 'index.html');
-    if (!existsSync(indexPath)) {
-      refusals.push('game/index.html is missing');
-    } else {
-      const size = lstatSync(indexPath).size;
-      if (size > INDEX_HTML_MAX_BYTES) {
-        refusals.push(`game/index.html is ${fmt(size)} bytes, over the ${fmt(INDEX_HTML_MAX_BYTES)} allowed`);
-      }
+    if (!existsSync(indexPath) || !lstatSync(indexPath).isFile()) {
+      refusals.push('game/index.html is missing or is not a regular file');
+    } else if (lstatSync(indexPath).size > INDEX_HTML_MAX_BYTES) {
+      refusals.push(`game/index.html is ${fmt(lstatSync(indexPath).size)} bytes, over the ${fmt(INDEX_HTML_MAX_BYTES)} allowed`);
     }
   }
 
-  const shotsDir = join(dir, 'screenshots');
-  let shotsStat;
-  try {
-    shotsStat = lstatSync(shotsDir);
-  } catch {
-    shotsStat = null;
-  }
-  if (!shotsStat || !shotsStat.isDirectory()) {
+  if (!existsSync(shotsDir) || !lstatSync(shotsDir).isDirectory()) {
     refusals.push('screenshots/ is missing or is not a directory');
   } else {
-    const maxImages = Math.min(caps.screenshots?.max ?? DOSSIER_MAX_IMAGES, DOSSIER_MAX_IMAGES);
-    const maxImageBytes = Math.min(caps.screenshots?.max_bytes ?? DOSSIER_MAX_BYTES, DOSSIER_MAX_BYTES);
-    let names: string[];
-    try {
-      names = readdirSync(shotsDir, { withFileTypes: true })
-        .filter((e) => e.isFile() && !e.name.startsWith('.'))
-        .map((e) => e.name)
-        .sort();
-    } catch {
-      refusals.push('screenshots/ cannot be read');
-      names = [];
+    const files = readdirSync(shotsDir).filter((name) => !name.startsWith('.'));
+    if (files.length === 0) {
+      refusals.push('screenshots/ holds no images');
     }
-    if (names.length === 0) {
-      refusals.push('screenshots/ holds no image: the first is the cover');
+    if (files.length > maxShots) {
+      refusals.push(`screenshots/ holds ${fmt(files.length)} images, over the ${fmt(maxShots)} allowed`);
     }
-    if (names.length > maxImages) {
-      refusals.push(`screenshots/ holds ${fmt(names.length)} files, over the ${fmt(maxImages)} allowed`);
-    }
-    for (const name of names) {
-      if (!IMAGE_NAME.test(name)) {
-        refusals.push(`screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters, not starting with . or -`);
+    for (const name of files) {
+      if (!NAME_RE.test(name)) {
+        refusals.push(`screenshots/${name} has a name outside letters, digits and . _ -`);
         continue;
       }
-      const filePath = join(shotsDir, name);
-      const size = lstatSync(filePath).size;
-      if (size > maxImageBytes) {
-        refusals.push(`screenshots/${name} is ${fmt(size)} bytes, over the ${fmt(maxImageBytes)} allowed`);
+      const path = join(shotsDir, name);
+      if (!lstatSync(path).isFile()) {
+        refusals.push(`screenshots/${name} is not a regular file`);
+        continue;
       }
-      const head = readFileSync(filePath).subarray(0, 8);
-      const isPng = PNG_MAGIC.every((b, i) => head[i] === b);
-      const isJpeg = JPEG_MAGIC.every((b, i) => head[i] === b);
-      if (!isPng && !isJpeg) {
-        refusals.push(`screenshots/${name} is neither a PNG nor a JPEG`);
+      const size = lstatSync(path).size;
+      if (size > maxShotBytes) {
+        refusals.push(`screenshots/${name} is ${fmt(size)} bytes, over the ${fmt(maxShotBytes)} allowed`);
+      }
+      const head = readFileSync(path).subarray(0, 8);
+      if (!isPngOrJpeg(head)) {
+        refusals.push(`screenshots/${name} is not a PNG or JPEG image`);
       }
     }
   }
