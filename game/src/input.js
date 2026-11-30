@@ -1,28 +1,26 @@
-// Ember Clash — keyboard input for both players on one keyboard.
-// Held keys live in `held`; attack keys fire once per press through `pressed`,
-// which the game loop consumes and clears each frame. Mouse clicks on the
-// canvas are reported as `clicked` with coordinates for menu buttons.
+// input.js — two-player keyboard input for Ember Clash round 2.
+// Same key map as round 1.
 
 export const PLAYER_KEYS = {
   p1: {
-    left: ['KeyA'],
-    right: ['KeyD'],
-    jump: ['KeyW'],
-    block: ['KeyS'],
-    jab: ['KeyF'],
-    kick: ['KeyG'],
-    heavy: ['KeyH'],
-    bolt: ['KeyJ'],
+    left: 'KeyA',
+    right: 'KeyD',
+    jump: 'KeyW',
+    block: 'KeyS',
+    jab: 'KeyF',
+    kick: 'KeyG',
+    heavy: 'KeyH',
+    bolt: 'KeyJ',
   },
   p2: {
-    left: ['ArrowLeft'],
-    right: ['ArrowRight'],
-    jump: ['ArrowUp'],
-    block: ['ArrowDown'],
-    jab: ['Comma'],
-    kick: ['Period'],
-    heavy: ['Slash'],
-    bolt: ['ShiftRight'],
+    left: 'ArrowLeft',
+    right: 'ArrowRight',
+    jump: 'ArrowUp',
+    block: 'ArrowDown',
+    jab: 'Comma',
+    kick: 'Period',
+    heavy: 'Slash',
+    bolt: 'ShiftRight',
   },
 };
 
@@ -30,55 +28,83 @@ export class Keyboard {
   constructor() {
     this.held = new Set();
     this.pressed = new Set();
-    this.clicked = null; // { x, y } in canvas pixels, consumed by the loop
-    this.onKeyDown = (e) => {
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) {
-        e.preventDefault();
-      }
-      if (!e.repeat) this.pressed.add(e.code);
-      this.held.add(e.code);
-    };
-    this.onKeyUp = (e) => this.held.delete(e.code);
-    this.onBlur = () => {
-      this.held.clear();
-      this.pressed.clear();
-    };
-    this.onClick = (e) => {
-      const rect = e.currentTarget.getBoundingClientRect();
-      this.clicked = {
-        x: ((e.clientX - rect.left) / rect.width) * 1280,
-        y: ((e.clientY - rect.top) / rect.height) * 720,
-      };
-    };
+    this.clicked = null;
+    this._canvas = null;
+    this._onKeyDown = (e) => this.onKeyDown(e);
+    this._onKeyUp = (e) => this.onKeyUp(e);
+    this._onBlur = () => this.onBlur();
+    this._onClick = (e) => this.onClick(e);
+  }
+
+  onKeyDown(e) {
+    if (e.code.startsWith('Arrow') || e.code === 'Space') {
+      e.preventDefault();
+    }
+    if (!e.repeat) this.pressed.add(e.code);
+    this.held.add(e.code);
+  }
+
+  onKeyUp(e) {
+    this.held.delete(e.code);
+  }
+
+  onBlur() {
+    this.held.clear();
+    this.pressed.clear();
+  }
+
+  onClick(e) {
+    const canvas = this._canvas;
+    if (!canvas) {
+      this.clicked = null;
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 1280;
+    const y = ((e.clientY - rect.top) / rect.height) * 720;
+    this.clicked = { x, y };
   }
 
   attach(canvas) {
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
-    window.addEventListener('blur', this.onBlur);
-    canvas.addEventListener('click', this.onClick);
+    this._canvas = canvas;
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
+    canvas.addEventListener('click', this._onClick);
   }
 
-  // Per-player input snapshot for this frame. Attack fields are true only on
-  // the frame the key went down, so one press is one attack.
   readPlayer(player) {
-    const map = PLAYER_KEYS[player];
-    const any = (codes) => codes.some((c) => this.held.has(c));
-    const anyPressed = (codes) => codes.some((c) => this.pressed.has(c));
+    const keys = PLAYER_KEYS[player];
     return {
-      left: any(map.left),
-      right: any(map.right),
-      jump: anyPressed(map.jump),
-      block: any(map.block),
-      jab: anyPressed(map.jab),
-      kick: anyPressed(map.kick),
-      heavy: anyPressed(map.heavy),
-      bolt: anyPressed(map.bolt),
+      left: this.held.has(keys.left),
+      right: this.held.has(keys.right),
+      jump: this.pressed.has(keys.jump),
+      block: this.held.has(keys.block),
+      jab: this.pressed.has(keys.jab),
+      kick: this.pressed.has(keys.kick),
+      heavy: this.pressed.has(keys.heavy),
+      bolt: this.pressed.has(keys.bolt),
     };
   }
 
   get enterPressed() {
     return this.pressed.has('Enter') || this.pressed.has('Space');
+  }
+
+  get leftPressed() {
+    return this.pressed.has('ArrowLeft') || this.pressed.has('KeyA');
+  }
+
+  get rightPressed() {
+    return this.pressed.has('ArrowRight') || this.pressed.has('KeyD');
+  }
+
+  get onePressed() {
+    return this.pressed.has('Digit1');
+  }
+
+  get twoPressed() {
+    return this.pressed.has('Digit2');
   }
 
   endFrame() {
