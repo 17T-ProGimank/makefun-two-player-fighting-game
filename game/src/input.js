@@ -1,45 +1,25 @@
-// input.js — two-player keyboard input for Ember Clash round 2.
-// Same key map as round 1.
+// input.js — two-player keyboard map and press/hold/click tracking for
+// Ember Clash (round 3). Movement and block read the held keys; attacks and
+// jump read the pressed set, so they are true only on the press frame.
+// Digit3..Digit6 select a stage on the title screen, Digit7..Digit9 select
+// CPU difficulty. DOM-free except for the listeners attached in attach().
 
 export const PLAYER_KEYS = {
-  p1: {
-    left: 'KeyA',
-    right: 'KeyD',
-    jump: 'KeyW',
-    block: 'KeyS',
-    jab: 'KeyF',
-    kick: 'KeyG',
-    heavy: 'KeyH',
-    bolt: 'KeyJ',
-  },
-  p2: {
-    left: 'ArrowLeft',
-    right: 'ArrowRight',
-    jump: 'ArrowUp',
-    block: 'ArrowDown',
-    jab: 'Comma',
-    kick: 'Period',
-    heavy: 'Slash',
-    bolt: 'ShiftRight',
-  },
+  p1: { left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS', jab: 'KeyF', kick: 'KeyG', heavy: 'KeyH', bolt: 'KeyJ' },
+  p2: { left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown', jab: 'Comma', kick: 'Period', heavy: 'Slash', bolt: 'ShiftRight' },
 };
+
+const PREVENT_DEFAULT_CODES = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space']);
 
 export class Keyboard {
   constructor() {
     this.held = new Set();
     this.pressed = new Set();
     this.clicked = null;
-    this._canvas = null;
-    this._onKeyDown = (e) => this.onKeyDown(e);
-    this._onKeyUp = (e) => this.onKeyUp(e);
-    this._onBlur = () => this.onBlur();
-    this._onClick = (e) => this.onClick(e);
   }
 
   onKeyDown(e) {
-    if (e.code.startsWith('Arrow') || e.code === 'Space') {
-      e.preventDefault();
-    }
+    if (PREVENT_DEFAULT_CODES.has(e.code)) e.preventDefault();
     if (!e.repeat) this.pressed.add(e.code);
     this.held.add(e.code);
   }
@@ -53,24 +33,18 @@ export class Keyboard {
     this.pressed.clear();
   }
 
-  onClick(e) {
-    const canvas = this._canvas;
-    if (!canvas) {
-      this.clicked = null;
-      return;
-    }
+  onClick(e, canvas) {
     const rect = canvas.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 1280;
-    const y = ((e.clientY - rect.top) / rect.height) * 720;
+    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
     this.clicked = { x, y };
   }
 
   attach(canvas) {
-    this._canvas = canvas;
-    window.addEventListener('keydown', this._onKeyDown);
-    window.addEventListener('keyup', this._onKeyUp);
-    window.addEventListener('blur', this._onBlur);
-    canvas.addEventListener('click', this._onClick);
+    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keyup', (e) => this.onKeyUp(e));
+    window.addEventListener('blur', () => this.onBlur());
+    canvas.addEventListener('click', (e) => this.onClick(e, canvas));
   }
 
   readPlayer(player) {
@@ -105,6 +79,34 @@ export class Keyboard {
 
   get twoPressed() {
     return this.pressed.has('Digit2');
+  }
+
+  get threePressed() {
+    return this.pressed.has('Digit3');
+  }
+
+  get fourPressed() {
+    return this.pressed.has('Digit4');
+  }
+
+  get fivePressed() {
+    return this.pressed.has('Digit5');
+  }
+
+  get sixPressed() {
+    return this.pressed.has('Digit6');
+  }
+
+  get sevenPressed() {
+    return this.pressed.has('Digit7');
+  }
+
+  get eightPressed() {
+    return this.pressed.has('Digit8');
+  }
+
+  get ninePressed() {
+    return this.pressed.has('Digit9');
   }
 
   endFrame() {

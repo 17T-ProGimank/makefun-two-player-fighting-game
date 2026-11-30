@@ -1,5 +1,7 @@
-// Ember Clash — fighter data, move tables and the Fighter state machine.
-// DOM-free: imports cleanly in node for headless testing.
+// Ember Clash — fighters.js (round 3)
+// Fighter data, move tables and the fighter state machine. DOM-free.
+// Round 3 adds the super-bolt flag: at 100 meter a bolt pays 100 and
+// fires as a super bolt (fighter.superBolt = true) instead of a normal one.
 
 export const FLOOR_Y = 600;
 export const ARENA_LEFT = 70;
@@ -69,6 +71,7 @@ export class Fighter {
     this.walkPhase = 0;
     this.bufferedMove = null;
     this.bufferTime = 0;
+    this.superBolt = false;
   }
 
   reset(x, facing) {
@@ -89,6 +92,8 @@ export class Fighter {
     this.walkPhase = 0;
     this.bufferedMove = null;
     this.bufferTime = 0;
+    this.superBolt = false;
+    // wins are intentionally NOT reset here.
   }
 
   get busy() {
@@ -108,7 +113,14 @@ export class Fighter {
     if (!move) return false;
     if (move.meterCost > this.meter) return false;
     if (this.state === 'attack' || this.state === 'hit' || this.state === 'ko') return false;
-    this.meter -= move.meterCost;
+    // Round 3 super rule: a bolt at full meter pays 100 and is a super bolt.
+    if (name === 'bolt' && this.meter >= 100) {
+      this.meter -= 100;
+      this.superBolt = true;
+    } else {
+      this.meter -= move.meterCost;
+      this.superBolt = false;
+    }
     this.move = name;
     this.moveTime = 0;
     this.state = 'attack';
@@ -119,11 +131,12 @@ export class Fighter {
   }
 
   get currentMove() {
-    return this.move ? this.def.moves[this.move] : null;
+    if (!this.move) return null;
+    return this.def.moves[this.move] || null;
   }
 
   get attackIsActive() {
-    if (this.state !== 'attack') return false;
+    if (this.state !== 'attack' || !this.move) return false;
     const move = this.currentMove;
     if (!move) return false;
     return this.moveTime >= move.startup && this.moveTime < move.startup + move.active;
@@ -132,16 +145,15 @@ export class Fighter {
   attackHitbox() {
     if (!this.attackIsActive) return null;
     const move = this.currentMove;
-    if (move.kind === 'projectile') return null;
+    if (!move || move.kind === 'projectile') return null;
     const front = this.x + this.facing * (this.width / 2);
-    const topFrac = move.kind === 'kick' ? 0.62 : move.kind === 'uppercut' ? 0.95 : 0.78;
+    const x = this.facing === 1 ? front : front - move.range;
+    let topFrac = 0.78;
+    if (move.kind === 'kick') topFrac = 0.62;
+    else if (move.kind === 'uppercut') topFrac = 0.95;
+    const top = this.y - this.height * topFrac;
     const h = move.kind === 'uppercut' ? 0.85 * this.height : 46;
-    return {
-      x: this.facing === 1 ? front : front - move.range,
-      y: this.y - this.height * topFrac,
-      w: move.range,
-      h,
-    };
+    return { x, y: top, w: move.range, h };
   }
 
   hurtbox() {
@@ -150,9 +162,9 @@ export class Fighter {
 
   takeHit(move, fromX) {
     if (this.state === 'ko') return 0;
-    const away = Math.sign(this.x - fromX) || 1;
-    const blocked = this.blocking && this.state === 'block' && Math.sign(fromX - this.x) === this.facing;
-    if (blocked) {
+    const away = this.x >= fromX ? 1 : -1;
+    const inFront = Math.sign(fromX - this.x) === this.facing;
+    if (this.blocking && this.state === 'block' && inFront) {
       this.health = Math.max(0, this.health - 1);
       this.meter = Math.min(100, this.meter + 6);
       this.vx = away * move.knockback * 0.6;
@@ -164,7 +176,7 @@ export class Fighter {
     this.stateTime = 0;
     this.move = null;
     this.vx = away * move.knockback;
-    if (this.health === 0) {
+    if (this.health <= 0) {
       this.state = 'ko';
       this.stateTime = 0;
       this.vx = away * 4;
@@ -177,12 +189,11 @@ export class Fighter {
     if (this.move) this.moveTime++;
 
     // Record any pressed attack into the buffer.
-    const pressed = input.jab ? 'jab' : input.kick ? 'kick' : input.heavy ? 'heavy' : input.bolt ? 'bolt' : null;
-    if (pressed) {
-      this.bufferedMove = pressed;
+    const pressedAttack =
+      input.jab ? 'jab' : input.kick ? 'kick' : input.heavy ? 'heavy' : input.bolt ? 'bolt' : null;
+    if (pressedAttack) {
+      this.bufferedMove = pressedAttack;
       this.bufferTime = 0;
-    } else if (this.bufferedMove) {
-      this.bufferTime++;
     }
 
     if (this.state === 'ko' || this.state === 'win') {
@@ -211,7 +222,7 @@ export class Fighter {
       return;
     }
 
-    // Blocking.
+    // Blocking (grounded only).
     this.blocking = Boolean(input.block && this.grounded);
     if (this.blocking) {
       this.state = 'block';
@@ -239,18 +250,22 @@ export class Fighter {
       this.grounded = false;
       this.state = 'jump';
     }
-    if (!this.grounded) this.state = 'jump';
+    if (!this.grounded) {
+      this.state = 'jump';
+    }
 
     // Face the opponent when free.
-    this.facing = opponent.x >= this.x ? 1 : -1;
+    if (opponent && (this.state === 'idle' || this.state === 'walk' || this.state === 'jump')) {
+      this.facing = opponent.x >= this.x ? 1 : -1;
+    }
 
-    // Attacks: fire a buffered move when free.
+    // Fire a buffered move when free.
     if (this.bufferedMove) {
-      const buffered = this.def.moves[this.bufferedMove];
-      if (this.bufferTime >= 10) {
+      this.bufferTime++;
+      if (this.bufferTime > 10) {
         this.bufferedMove = null;
-      } else if (buffered && buffered.meterCost > this.meter) {
-        // A bolt without enough meter clears at once.
+      } else if (this.bufferedMove === 'bolt' && this.meter < this.def.moves.bolt.meterCost) {
+        // A bolt without enough meter is dropped at once.
         this.bufferedMove = null;
       } else if (this.startMove(this.bufferedMove)) {
         this.bufferedMove = null;
@@ -267,12 +282,9 @@ export class Fighter {
       this.y += this.vy;
       if (this.y >= FLOOR_Y) {
         this.y = FLOOR_Y;
-        this.grounded = true;
         this.vy = 0;
-        if (this.state === 'jump') {
-          this.state = 'idle';
-          this.stateTime = 0;
-        }
+        this.grounded = true;
+        if (this.state === 'jump') this.state = 'idle';
       }
     }
     const minX = ARENA_LEFT + this.width / 2;

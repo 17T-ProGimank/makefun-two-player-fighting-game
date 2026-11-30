@@ -1,113 +1,100 @@
-// cpu.js — CPU opponent for Ember Clash round 2.
-// Intentionally simple and beatable: walks in, blocks sometimes, and
-// throws basic attacks in range. DOM-free.
+// cpu.js — the VS CPU opponent for Ember Clash (round 3).
+// Picks an input snapshot for the CPU fighter every few frames and holds a
+// simple movement/block plan between decisions. Attack presses are true for
+// exactly one decision frame, then cleared. Difficulty tunes how often it
+// re-decides and how likely it is to block, jump, follow up a hit and spend
+// meter on a bolt. The controller is intentionally simple and beatable.
+// DOM-free: pure logic, no canvas or window access.
+
+const DIFFICULTY_PARAMS = {
+  easy: { redecide: 10, blockChance: 0.20, jumpChance: 0.01, followUpChance: 0.30, boltChance: 0.05 },
+  normal: { redecide: 6, blockChance: 0.35, jumpChance: 0.02, followUpChance: 0.50, boltChance: 0.10 },
+  hard: { redecide: 4, blockChance: 0.50, jumpChance: 0.04, followUpChance: 0.70, boltChance: 0.25 },
+};
+
+function blankInput() {
+  return { left: false, right: false, jump: false, block: false, jab: false, kick: false, heavy: false, bolt: false };
+}
 
 export class CpuController {
-  constructor() {
+  constructor(difficulty = 'normal') {
+    this.difficulty = 'normal';
+    this.setDifficulty(difficulty);
     this.plan = null;
     this.planTime = 0;
     this.holdBlock = 0;
   }
 
-  decide(me, foe, match) {
-    const blank = {
-      left: false,
-      right: false,
-      jump: false,
-      block: false,
-      jab: false,
-      kick: false,
-      heavy: false,
-      bolt: false,
-    };
+  setDifficulty(d) {
+    if (Object.prototype.hasOwnProperty.call(DIFFICULTY_PARAMS, d)) {
+      this.difficulty = d;
+    }
+  }
 
-    // Still holding a block from an earlier decision: keep blocking,
-    // no movement, no attacks.
+  decide(me, foe, match) {
+    const params = DIFFICULTY_PARAMS[this.difficulty];
+    // Never attack while busy; drop any held plan.
+    if (me.busy) {
+      this.plan = null;
+      this.planTime = 0;
+      return blankInput();
+    }
+    // A block hold from an earlier decision: keep blocking, nothing else.
     if (this.holdBlock > 0) {
       this.holdBlock--;
-      this.planTime++;
-      return { ...blank, block: true };
+      const snap = blankInput();
+      snap.block = true;
+      return snap;
     }
-
-    // Re-decide only every 6 frames; between decisions keep the previous
-    // plan, but attack flags are true for exactly one decide frame.
-    if (this.plan && this.planTime < 6) {
-      this.planTime++;
-      return {
-        ...this.plan,
-        jab: false,
-        kick: false,
-        heavy: false,
-        bolt: false,
-      };
+    this.planTime++;
+    if (this.plan && this.planTime < params.redecide) {
+      // Between decisions: keep the movement plan, no fresh attacks.
+      const snap = { ...this.plan };
+      snap.jab = false;
+      snap.kick = false;
+      snap.heavy = false;
+      snap.bolt = false;
+      snap.jump = false;
+      return snap;
     }
-
+    // Fresh decision.
     this.planTime = 0;
-    const plan = { ...blank };
-
-    // Never attack while busy.
-    if (me.busy) {
-      this.plan = plan;
-      return { ...plan };
-    }
-
+    const plan = blankInput();
     const d = Math.abs(foe.x - me.x);
-    const toward = foe.x >= me.x ? 1 : -1;
-
-    // Low health and the foe is close: play defensive — retreat and
-    // guard more often. Health only drops mid-round, so once this
-    // triggers it stays on: low health = defensive.
-    const retreating = me.health <= 25 && d <= 170;
-
-    // Foe attacking nearby: sometimes turtle up for ~18 frames.
-    // A retreating (low-health) CPU blocks more often.
-    const blockRoll = retreating ? 0.55 : 0.35;
-    if (foe.state === 'attack' && d <= 170 && Math.random() < blockRoll) {
+    const toward = foe.x > me.x ? 'right' : 'left';
+    if (foe.state === 'attack' && d < 170 && Math.random() < params.blockChance) {
+      // Block the incoming attack for ~18 frames.
       this.holdBlock = 18;
-      plan.block = true;
-      this.plan = plan;
-      return { ...plan };
-    }
-
-    if (retreating) {
-      // Walk AWAY from the foe instead of toward; no attacks while
-      // retreating.
-      if (toward > 0) plan.left = true;
-      else plan.right = true;
-      this.plan = plan;
-      return { ...plan };
-    }
-
-    if (d > 150) {
-      // Walk toward the foe; occasionally hop in from far away.
-      if (toward > 0) plan.right = true;
-      else plan.left = true;
-      if (d > 260 && Math.random() < 0.02) plan.jump = true;
-      this.plan = plan;
-      return { ...plan };
-    }
-
-    // In range: pick an attack.
-    if (foe.state === 'hit' && Math.random() < 0.5) {
-      // Follow up on a staggered foe with a quick jab or kick.
-      if (Math.random() < 0.5) plan.jab = true;
-      else plan.kick = true;
+      this.plan = blankInput();
+      const snap = blankInput();
+      snap.block = true;
+      return snap;
+    } else if (d > 150) {
+      // Too far: walk toward the foe, occasionally jump in from range.
+      plan[toward] = true;
+      if (d > 260 && Math.random() < params.jumpChance) plan.jump = true;
+    } else if (foe.state === 'hit' && Math.random() < params.followUpChance) {
+      // Foe is reeling: follow up with a quick jab or kick.
+      plan[Math.random() < 0.5 ? 'jab' : 'kick'] = true;
+    } else if (me.meter >= 40 && Math.random() < params.boltChance) {
+      // Roll bolt first when there is meter to spend on it.
+      plan.bolt = true;
     } else {
+      // In-range attack mix: jab 45% / kick 30% / heavy 15%.
+      // The last 10% is the bolt share: with no meter it stays idle.
       const roll = Math.random();
-      if (roll < 0.45) {
-        plan.jab = true;
-      } else if (roll < 0.75) {
-        plan.kick = true;
-      } else if (roll < 0.9) {
-        plan.heavy = true;
-      } else if (me.meter >= 40) {
-        plan.bolt = true;
-      } else {
-        plan.jab = true;
-      }
+      if (roll < 0.45) plan.jab = true;
+      else if (roll < 0.75) plan.kick = true;
+      else if (roll < 0.90) plan.heavy = true;
     }
-
+    const snap = { ...plan };
+    // Attack presses live for exactly one decision frame.
+    plan.jab = false;
+    plan.kick = false;
+    plan.heavy = false;
+    plan.bolt = false;
+    plan.jump = false;
     this.plan = plan;
-    return { ...plan };
+    return snap;
   }
 }
